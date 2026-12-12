@@ -1,0 +1,11 @@
+# Seed for fog_rs/Cargo.lock: the upstream workspace has no lockfile and
+# librice 0.0.4 (required as "^0.0.4" by fogrs-core) depends on librice-proto
+# 0.0.4, which is yanked on crates.io. Cargo only accepts a yanked version if
+# it is already in the lockfile, so we pre-seed it; cargo resolves the rest.
+version = 3
+
+[[package]]
+name = "librice-proto"
+version = "0.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d275a69a0a1631cf74767b86c6c93de8d135820e397b9ce059a5ec00c074ac6"

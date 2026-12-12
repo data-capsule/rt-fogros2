@@ -1,0 +1,35 @@
+# FogROS2-PLR replication demo: one robot-side client, two redundant servers.
+# Every SGC router runs in its own ROS domain inside one container; they only
+# talk through FogROS2-SGC (signaling server + KCP/UDP), never through DDS.
+identifiers:
+  task: test_cert
+
+addresses:
+  # local fogrs-signaling instance started by run_demo.sh (Berkeley's public
+  # server 20.172.64.185:8000 is offline)
+  signaling_server_address: '127.0.0.1:8000'
+
+services:
+  - service_name: /add_three_ints
+    service_type: bench_msgs/srv/AddThreeInts
+    qos: normal
+
+state_machine:
+  standby:
+  client:
+    services:
+      - /add_three_ints: client
+  server:
+    services:
+      - /add_three_ints: service
+
+assignment:
+  machine_client: client
+  machine_server_a: server
+  machine_server_b: server
+
+topology:
+  machine_client:
+    children:
+      - machine_server_a
+      - machine_server_b

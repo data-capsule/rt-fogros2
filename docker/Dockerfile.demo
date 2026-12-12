@@ -1,0 +1,54 @@
+# FogROS2-PLR (ICRA 2025) replication demo image. Follows the upstream
+# release.Dockerfile (ROS 2 Humble + rustup + colcon build + cargo build
+# --release), which fails as-is: librice-proto 0.0.4 (needed by librice 0.0.4)
+# is yanked on crates.io and the workspace has no Cargo.lock. Here a seeded
+# Cargo.lock makes cargo accept it. realsense/rtabmap apt packages of the
+# upstream file are skipped (not used by the router or the demo).
+#
+# Build (from the repo root):
+#   docker build -f docker/Dockerfile.demo -t osrr/data-capsule__rt-fogros2:demo .
+# Run (headless, self-terminating, CPU only, ~2 min):
+#   docker run --rm --name osrr_fogros2plr -e NVIDIA_VISIBLE_DEVICES=void \
+#     -e ROS_DOMAIN_ID=94 osrr/data-capsule__rt-fogros2:demo
+# It starts a local STUN + signaling server, three SGC routers (client and
+# two redundant servers, each in its own ROS domain), sends AddThreeInts
+# requests across SGC, kills one server and checks the requests are still
+# answered. Ends with "[demo] RESULT: PASS|FAIL". DEMO_REQUESTS=<n> changes
+# the number of requests per phase; DEMO_VERBOSE=1 dumps all logs.
+FROM ros:humble
+
+RUN sudo apt update && sudo apt install -y build-essential curl pkg-config libssl-dev protobuf-compiler clang python3-pip ros-humble-rmw-cyclonedds-cpp
+RUN pip install requests
+RUN curl https://sh.rustup.rs -sSf | bash -s -- -y --default-toolchain 1.100.1
+ENV PATH="/root/.cargo/bin:${PATH}"
+
+RUN apt-get update && apt-get install -y --no-install-recommends lsof iproute2 procps \
+        python3-matplotlib python3-numpy python3-yaml python3-psutil \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /fog_ws
+# upstream sources (docker/ is copied last so editing the demo does not rebuild)
+COPY fog_rs /fog_ws/rt-fogros2/fog_rs
+COPY sgc_launch /fog_ws/rt-fogros2/sgc_launch
+COPY sgc_msgs /fog_ws/rt-fogros2/sgc_msgs
+COPY examples /fog_ws/rt-fogros2/examples
+COPY docker/cargo-lock-seed.toml /fog_ws/cargo-lock-seed.toml
+RUN . /opt/ros/humble/setup.sh && colcon build
+
+# Berkeley's STUN server 3.18.194.127:3478 is hard-coded in fogrs-core and is
+# offline: make it overridable by SGC_STUN_SERVER_ADDRESS (patched copy in the
+# image only; upstream tracked file is unchanged in the repo).
+RUN cd /fog_ws/rt-fogros2/fog_rs && \
+    sed -i 's|SocketAddr::from_str("3.18.194.127:3478").unwrap()|SocketAddr::from_str(\&std::env::var("SGC_STUN_SERVER_ADDRESS").unwrap_or("3.18.194.127:3478".to_string())).unwrap()|' \
+        fogrs-core/src/network/udp.rs && \
+    grep -q SGC_STUN_SERVER_ADDRESS fogrs-core/src/network/udp.rs && \
+    cp /fog_ws/cargo-lock-seed.toml Cargo.lock && \
+    . /fog_ws/install/setup.sh && cargo build --release && cargo build --release -p fogrs-signaling
+
+# shared task certificate (all routers in the container use the same one)
+RUN cd /fog_ws/install/sgc_launch/share/sgc_launch/configs && bash ./generate_crypto.sh >/dev/null 2>&1 && \
+    ls crypto/test_cert/test_cert-private.pem
+
+COPY docker /fog_ws/rt-fogros2/docker
+WORKDIR /fog_ws
+CMD ["bash", "/fog_ws/rt-fogros2/docker/demo/run_demo.sh"]
